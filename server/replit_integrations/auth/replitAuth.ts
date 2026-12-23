@@ -4,7 +4,6 @@ import { Strategy, type VerifyFunction } from "openid-client/passport";
 import passport from "passport";
 import session from "express-session";
 import type { Express, RequestHandler } from "express";
-import { auth as auth0Middleware } from "express-openid-connect";
 import memoize from "memoizee";
 import connectPg from "connect-pg-simple";
 import { authStorage } from "./storage";
@@ -86,42 +85,6 @@ export async function setupAuth(app: Express) {
       }
       return middleware(req, res, next);
     });
-    return;
-  }
-  if (process.env.AUTH_PROVIDER === "auth0") {
-    const required = [
-      "AUTH0_ISSUER_BASE_URL",
-      "AUTH0_BASE_URL",
-      "AUTH0_CLIENT_ID",
-      "AUTH0_CLIENT_SECRET",
-      "AUTH0_SECRET",
-    ];
-    const missing = required.filter((name) => !process.env[name]);
-    if (missing.length > 0) {
-      throw new Error(`Missing required Auth0 configuration: ${missing.join(", ")}`);
-    }
-
-    app.set("trust proxy", 1);
-    app.use(
-      auth0Middleware({
-        issuerBaseURL: process.env.AUTH0_ISSUER_BASE_URL,
-        baseURL: process.env.AUTH0_BASE_URL,
-        clientID: process.env.AUTH0_CLIENT_ID,
-        clientSecret: process.env.AUTH0_CLIENT_SECRET,
-        secret: process.env.AUTH0_SECRET,
-        authRequired: false,
-        authorizationParams: {
-          response_type: "code",
-          scope: "openid profile email",
-        },
-        routes: {
-          login: "/api/login",
-          logout: "/api/logout",
-          callback: "/api/callback",
-          postLogoutRedirect: "/",
-        },
-      }),
-    );
     return;
   }
 
@@ -210,26 +173,6 @@ export const isAuthenticated: RequestHandler = async (req, res, next) => {
     } catch {
       // Never log identity claims, tokens, or private profile information.
       return res.status(403).json({ message: "Unable to link account. Verify your primary email or contact support." });
-    }
-  }
-  if (process.env.AUTH_PROVIDER === "auth0") {
-    const oidc = (req as any).oidc;
-    if (!oidc?.isAuthenticated?.() || !oidc.user?.sub) {
-      return res.status(401).json({ message: "Unauthorized" });
-    }
-
-    try {
-      const user = await authStorage.resolveAuth0User(oidc.user);
-      (req as any).user = {
-        claims: { sub: user.id, email: user.email },
-        auth0Sub: oidc.user.sub,
-      };
-      return next();
-    } catch (error) {
-      console.error("Auth0 account linking failed:", error);
-      return res.status(403).json({
-        message: "Sign in with a verified email address to access your account.",
-      });
     }
   }
 
