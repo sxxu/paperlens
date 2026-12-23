@@ -14,7 +14,8 @@
     "db:push": "drizzle-kit push",
     "feed:sync": "tsx script/sync-feed.ts",
     "migrate:export": "tsx script/export-data.ts",
-    "migrate:import": "tsx script/import-data.ts"
+    "migrate:import": "tsx script/import-data.ts",
+    "test:auth": "node --experimental-strip-types --test server/replit_integrations/auth/clerk-link.test.ts server/usage-policy.test.ts"
   },
   "dependencies": {
     "@google-cloud/storage": "^7.18.0",
@@ -66,7 +67,6 @@
     "drizzle-zod": "^0.7.1",
     "embla-carousel-react": "^8.6.0",
     "express": "^4.21.2",
-    "express-openid-connect": "^3.4.1",
     "express-session": "^1.18.2",
     "framer-motion": "^11.18.2",
     "google-auth-library": "^10.5.0",
@@ -98,7 +98,11 @@
     "wouter": "^3.3.5",
     "ws": "^8.18.0",
     "zod": "^3.25.76",
-    "zod-validation-error": "^3.5.4"
+    "zod-validation-error": "^3.5.4",
+    "@clerk/react": "6.22.3",
+    "@clerk/express": "2.1.112",
+    "@clerk/ui": "1.48.0",
+    "@napi-rs/canvas": "0.1.80"
   },
   "devDependencies": {
     "@replit/vite-plugin-cartographer": "^0.4.4",

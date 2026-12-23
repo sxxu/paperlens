@@ -1,14 +1,31 @@
 {
-  "functions": {
-    "index.ts": {
-      "maxDuration": 300,
-      "includeFiles": "public/**"
-    }
-  },
+  "installCommand": "npm install --no-audit --no-fund",
+  "buildCommand": "npm run test:auth && npm run check && npx vite build && npx esbuild index.ts --bundle --platform=node --format=esm --packages=external --define:process.env.NODE_ENV='\"production\"' --minify-syntax --outfile=vercel-server/handler.mjs && node script/init-preview-db.mjs",
   "crons": [
     {
       "path": "/api/cron/refresh-feed",
       "schedule": "0 14 * * 1"
+    }
+  ],
+  "framework": null,
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 300,
+      "includeFiles": "node_modules/{@napi-rs/canvas,@napi-rs/canvas-linux-x64-gnu,pdfjs-dist/legacy/build}/**"
+    }
+  },
+  "routes": [
+    {
+      "src": "^/(api|objects)(/.*)?$",
+      "dest": "/api/index"
+    },
+    {
+      "handle": "filesystem"
+    },
+    {
+      "src": "^/.*$",
+      "dest": "/index.html"
     }
   ]
 }

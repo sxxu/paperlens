@@ -113,3 +113,9 @@ export const feedMetadata = pgTable("feed_metadata", {
 export const insertNewsItemSchema = createInsertSchema(newsItems).omit({ id: true, createdAt: true });
 export type NewsItem = typeof newsItems.$inferSelect;
 export type InsertNewsItem = z.infer<typeof insertNewsItemSchema>;
+
+// Durable quota ledger, independent of paper/chat deletion. No content or secrets stored.
+export const aiUsage = pgTable("ai_usage", {
+  id: text("id").primaryKey(), month: text("month").notNull(), userId: text("user_id").notNull(),
+  kind: text("kind").notNull(), costMicros: integer("cost_micros").notNull(),
+});

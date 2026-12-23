@@ -4,10 +4,13 @@ import { Strategy, type VerifyFunction } from "openid-client/passport";
 import passport from "passport";
 import session from "express-session";
 import type { Express, RequestHandler } from "express";
-import { auth as auth0Middleware } from "express-openid-connect";
 import memoize from "memoizee";
 import connectPg from "connect-pg-simple";
 import { authStorage } from "./storage";
+import { clerkMiddleware, getAuth, clerkClient } from "@clerk/express";
+import { verifiedIdentity } from "./clerk-link";
+
+const useClerk = () => process.env.AUTH_PROVIDER === "clerk" || process.env.VERCEL === "1";
 
 const getOidcConfig = memoize(
   async () => {
@@ -62,40 +65,26 @@ async function upsertUser(claims: any) {
 }
 
 export async function setupAuth(app: Express) {
-  if (process.env.AUTH_PROVIDER === "auth0") {
-    const required = [
-      "AUTH0_ISSUER_BASE_URL",
-      "AUTH0_BASE_URL",
-      "AUTH0_CLIENT_ID",
-      "AUTH0_CLIENT_SECRET",
-      "AUTH0_SECRET",
-    ];
-    const missing = required.filter((name) => !process.env[name]);
-    if (missing.length > 0) {
-      throw new Error(`Missing required Auth0 configuration: ${missing.join(", ")}`);
+  if (useClerk()) {
+    const required = ["CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY"];
+    const missing = required.filter(name => !process.env[name]);
+    if (missing.length) throw new Error("Missing Clerk configuration: " + missing.join(", "));
+    const origins = new Set(["https://paperlens-insights.vercel.app"]);
+    for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]) {
+      if (host) origins.add("https://" + host);
     }
-
-    app.set("trust proxy", 1);
-    app.use(
-      auth0Middleware({
-        issuerBaseURL: process.env.AUTH0_ISSUER_BASE_URL,
-        baseURL: process.env.AUTH0_BASE_URL,
-        clientID: process.env.AUTH0_CLIENT_ID,
-        clientSecret: process.env.AUTH0_CLIENT_SECRET,
-        secret: process.env.AUTH0_SECRET,
-        authRequired: false,
-        authorizationParams: {
-          response_type: "code",
-          scope: "openid profile email",
-        },
-        routes: {
-          login: "/api/login",
-          logout: "/api/logout",
-          callback: "/api/callback",
-          postLogoutRedirect: "/",
-        },
-      }),
-    );
+    for (const origin of (process.env.CLERK_ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean)) {
+      origins.add(new URL(origin).origin);
+    }
+    // Keep the Blob completion webhook and public cron outside Clerk middleware.
+    const middleware = clerkMiddleware({ authorizedParties: Array.from(origins) });
+    app.use((req, res, next) => {
+      if (req.path === "/api/cron/refresh-feed" ||
+          (req.path === "/api/uploads/request-url" && req.body?.type === "blob.upload-completed")) {
+        return next();
+      }
+      return middleware(req, res, next);
+    });
     return;
   }
 
@@ -169,24 +158,21 @@ export async function setupAuth(app: Express) {
 }
 
 export const isAuthenticated: RequestHandler = async (req, res, next) => {
-  if (process.env.AUTH_PROVIDER === "auth0") {
-    const oidc = (req as any).oidc;
-    if (!oidc?.isAuthenticated?.() || !oidc.user?.sub) {
+  if (useClerk()) {
+    const session = getAuth(req);
+    if (!session.userId || !session.sessionId) {
       return res.status(401).json({ message: "Unauthorized" });
     }
-
     try {
-      const user = await authStorage.resolveAuth0User(oidc.user);
-      (req as any).user = {
-        claims: { sub: user.id, email: user.email },
-        auth0Sub: oidc.user.sub,
-      };
+      const profile = await clerkClient.users.getUser(session.userId);
+      const { email } = verifiedIdentity(profile);
+      const user = await authStorage.resolveClerkUser(profile);
+      // The app's immutable database ID, not the Clerk subject, owns all data.
+      (req as any).user = { claims: { sub: user.id, email, verifiedClerk: true } };
       return next();
-    } catch (error) {
-      console.error("Auth0 account linking failed:", error);
-      return res.status(403).json({
-        message: "Sign in with a verified email address to access your account.",
-      });
+    } catch {
+      // Never log identity claims, tokens, or private profile information.
+      return res.status(403).json({ message: "Unable to link account. Verify your primary email or contact support." });
     }
   }
 

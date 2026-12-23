@@ -31,19 +31,10 @@ export async function configureApp(
   app.use((req, res, next) => {
     const start = Date.now();
     const path = req.path;
-    let capturedJsonResponse: Record<string, any> | undefined;
-
-    const originalResJson = res.json;
-    res.json = function (bodyJson, ...args) {
-      capturedJsonResponse = bodyJson;
-      return originalResJson.apply(res, [bodyJson, ...args]);
-    };
-
     res.on("finish", () => {
       if (path.startsWith("/api")) {
         const duration = Date.now() - start;
-        const suffix = capturedJsonResponse ? ` :: ${JSON.stringify(capturedJsonResponse)}` : "";
-        console.log(`${new Date().toISOString()} [express] ${req.method} ${path} ${res.statusCode} in ${duration}ms${suffix}`);
+        console.log(`${new Date().toISOString()} [express] ${req.method} ${path} ${res.statusCode} in ${duration}ms`);
       }
     });
     next();
@@ -57,7 +48,10 @@ export async function configureApp(
     res.status(status).json({ message: status >= 500 ? "Internal Server Error" : err.message });
   });
 
-  if (process.env.NODE_ENV === "production" || options.serverless) {
+  if (options.serverless) {
+    // Vercel serves the Vite public directory via its static CDN.
+    app.use((_req, res) => res.status(404).json({ message: "Not found" }));
+  } else if (process.env.NODE_ENV === "production") {
     serveStatic(app);
   } else {
     const { setupVite } = await import("./vite");

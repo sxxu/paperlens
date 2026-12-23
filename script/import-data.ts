@@ -35,6 +35,10 @@ async function main() {
   const raw = await fs.readFile(manifestPath, "utf-8");
   const bundle = JSON.parse(raw);
   const { tables, exportedFiles = [] } = bundle;
+  if (bundle.missingFiles?.length) throw new Error("Export has missing PDFs; resolve before import.");
+  // Prevent accidental merging of unrelated numeric IDs and user records.
+  const existing = await pool.query("SELECT EXISTS (SELECT 1 FROM users) OR EXISTS (SELECT 1 FROM papers) OR EXISTS (SELECT 1 FROM news_items) OR EXISTS (SELECT 1 FROM conversations) AS populated");
+  if (existing.rows[0].populated) throw new Error("Import requires an empty target database. Restore the pre-import snapshot before retrying.");
 
   const hasBlobToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
   if (exportedFiles.length > 0 && !hasBlobToken) {

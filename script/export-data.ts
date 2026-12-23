@@ -75,7 +75,7 @@ async function main() {
   }
 
   // Note: `sessions` is intentionally excluded because Replit OIDC sessions cannot
-  // be reused after moving to Auth0 on Vercel. Users sign in again with their
+  // be reused after moving to Clerk on Vercel. Users sign in again with their
   // verified email to link to their preserved `users.id` and records.
   const bundle = {
     exportedAt: new Date().toISOString(),

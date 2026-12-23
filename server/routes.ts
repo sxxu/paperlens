@@ -6,20 +6,16 @@ import { storage } from "./storage";
 import { z } from "zod";
 import { setupAuth, registerAuthRoutes, isAuthenticated } from "./replit_integrations/auth";
 import { registerChatRoutes } from "./replit_integrations/chat";
-import { registerImageRoutes } from "./replit_integrations/image";
 import { registerObjectStorageRoutes } from "./replit_integrations/object_storage";
 import { ObjectStorageService } from "./replit_integrations/object_storage";
-import OpenAI from "openai";
+import { complete } from "./claude";
+import { reserveUsage, usageStatus, cancelBeforeInference, UsageError, type Permit } from "./usage";
+import { pool } from "./db";
 import { seedNewsIfEmpty, getLastFullRefresh, promotePaperToFeed, refreshFeed, refreshCitations, updateLastRefreshed, dedupeNewsItems } from "./auto-seed";
 import { initScheduler } from "./scheduler";
-import { PDFParse } from "pdf-parse";
 import { getCitationsForPapers } from "./semantic-scholar";
 import { getPrivateBlobStream, getUserStoragePrefix } from "./replit_integrations/object_storage/vercelBlob";
 
-const openai = new OpenAI({
-  apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || process.env.OPENAI_BASE_URL,
-});
 
 // Simple schema for paper creation - only requires file info
 const createPaperInputSchema = z.object({
@@ -66,7 +62,10 @@ export async function registerRoutes(
   await setupAuth(app);
   registerAuthRoutes(app);
   registerChatRoutes(app);
-  registerImageRoutes(app);
+  if (process.env.VERCEL !== "1" && process.env.AUTH_PROVIDER !== "clerk") {
+    const { registerImageRoutes } = await import("./replit_integrations/image");
+    registerImageRoutes(app);
+  }
   registerObjectStorageRoutes(app);
 
   // Vercel functions are short-lived. Their initial deployment uses the
@@ -75,6 +74,11 @@ export async function registerRoutes(
     await seedNewsIfEmpty();
     initScheduler();
   }
+
+  app.get("/api/usage", isAuthenticated, async (req, res) => {
+    try { res.json(await usageStatus((req.user as any).claims)); }
+    catch { res.status(503).json({ message: "Usage temporarily unavailable" }); }
+  });
 
   // Papers API
   app.get("/api/papers", isAuthenticated, async (req, res) => {
@@ -108,21 +112,25 @@ export async function registerRoutes(
         }
       }
       
+      const existing = await storage.getPaperByFilePathForUser(input.filePath, userId);
+      if (existing) return res.status(200).json(existing);
+      const permit = await reserveUsage((req.user as any).claims, "assessment");
       const paper = await storage.createPaper({
         userId,
         title: input.title,
         fileUrl: input.fileUrl,
         filePath: input.filePath,
-        processingStatus: "pending",
+        processingStatus: "processing",
       });
       
       // Trigger analysis (which will also extract metadata)
       if (paper.id) {
-        triggerAnalysis(paper.id);
+        triggerAnalysis(paper.id, permit);
       }
 
       res.status(201).json(paper);
     } catch (err) {
+      if (err instanceof UsageError) return res.status(429).json({ message: err.message });
       if (err instanceof z.ZodError) {
         return res.status(400).json({ message: err.errors[0].message });
       }
@@ -144,8 +152,14 @@ export async function registerRoutes(
     const paper = await storage.getPaperForUser(id, userId);
     if (!paper) return res.status(404).json({ message: "Paper not found" });
 
-    triggerAnalysis(id);
-    res.json({ message: "Analysis started" });
+    if (paper.processingStatus === "completed" || paper.processingStatus === "processing") return res.json({ message: "Analysis already exists or is processing" });
+    try {
+      const permit = await reserveUsage((req.user as any).claims, "assessment");
+      const claim = await pool.query("update papers set processing_status='processing' where id=$1 and user_id=$2 and processing_status in ('pending','failed')", [id,userId]);
+      if (!claim.rowCount) { await cancelBeforeInference(permit); return res.json({message:"Analysis already started"}); }
+      triggerAnalysis(id, permit);
+      res.json({ message: "Analysis started" });
+    } catch (err) { res.status(err instanceof UsageError ? 429 : 503).json({message: err instanceof UsageError ? err.message : "Analysis unavailable"}); }
   });
 
   // News Feed API (public, no auth required for reading curated content)
@@ -312,7 +326,7 @@ export async function registerRoutes(
           
           await Promise.all(batch.map(async (item) => {
             try {
-              await runNewsAnalysis(item.id);
+              await runNewsAnalysis(item.id, await reserveUsage((req.user as any).claims, "assessment"));
               processed++;
               console.log(`[Bulk Analyze] Completed ${processed}/${pending.length}: ${item.title}`);
             } catch (err) {
@@ -458,14 +472,20 @@ export async function registerRoutes(
     const item = await storage.getNewsItemBySlug(slug);
     if (!item) return res.status(404).json({ message: "News item not found" });
 
-    triggerNewsAnalysis(item.id);
-    res.json({ message: "Analysis started" });
+    if (item.analysisStatus === "completed" || item.analysisStatus === "processing") return res.json({ message: "Analysis already exists or is processing" });
+    try {
+      const permit = await reserveUsage((req.user as any).claims, "assessment");
+      const claim = await pool.query("update news_items set analysis_status='processing' where id=$1 and coalesce(analysis_status,'pending') in ('pending','failed')", [item.id]);
+      if (!claim.rowCount) { await cancelBeforeInference(permit); return res.json({message:"Analysis already started"}); }
+      triggerNewsAnalysis(item.id, permit);
+      res.json({ message: "Analysis started" });
+    } catch (err) { res.status(err instanceof UsageError ? 429 : 503).json({message: err instanceof UsageError ? err.message : "Analysis unavailable"}); }
   });
 
   return httpServer;
 }
 
-async function triggerNewsAnalysis(newsId: number) {
+async function triggerNewsAnalysis(newsId: number, permit: Permit) {
   const task = (async () => {
     try {
       await storage.updateNewsItemAnalysis(newsId, { analysisStatus: "processing" });
@@ -482,7 +502,7 @@ Tags: ${item.tags?.join(", ") || "None"}
       `.trim();
 
       console.log(`Analyzing news item ${newsId}: ${item.title}`);
-      const completion = await openai.chat.completions.create({
+      const completion = await complete({
         model: "gpt-5.1",
         messages: [
           { 
@@ -516,7 +536,7 @@ ${textToAnalyze}`
           }
         ],
         response_format: { type: "json_object" },
-      });
+      }, permit);
 
       const rawContent = completion.choices[0].message.content || "{}";
       let result: { plainEnglish?: string; technicalNovelty?: string; businessImpact?: string } = {};
@@ -528,7 +548,7 @@ ${textToAnalyze}`
           parseSuccess = false;
         }
       } catch (parseErr) {
-        console.error("Failed to parse OpenAI JSON response:", parseErr);
+        console.error("Failed to parse Claude JSON response:", parseErr);
         parseSuccess = false;
       }
 
@@ -576,7 +596,7 @@ ${textToAnalyze}`
 }
 
 // Synchronous version for bulk processing
-async function runNewsAnalysis(newsId: number): Promise<void> {
+async function runNewsAnalysis(newsId: number, permit: Permit): Promise<void> {
   await storage.updateNewsItemAnalysis(newsId, { analysisStatus: "processing" });
   const item = await storage.getNewsItem(newsId);
   if (!item) throw new Error("News item not found");
@@ -590,7 +610,7 @@ Summary: ${item.summary || "No summary available"}
 Tags: ${item.tags?.join(", ") || "None"}
   `.trim();
 
-  const completion = await openai.chat.completions.create({
+  const completion = await complete({
     model: "gpt-5.1",
     messages: [
       { 
@@ -624,7 +644,7 @@ ${textToAnalyze}`
       }
     ],
     response_format: { type: "json_object" },
-  });
+  }, permit);
 
   const rawContent = completion.choices[0].message.content || "{}";
   let result: { plainEnglish?: string; technicalNovelty?: string; businessImpact?: string } = {};
@@ -680,7 +700,7 @@ async function readPdfBuffer(filePath: string): Promise<Buffer> {
   return buffer;
 }
 
-async function triggerAnalysis(paperId: number) {
+async function triggerAnalysis(paperId: number, permit: Permit) {
   const task = (async () => {
     try {
       await storage.updatePaperStatus(paperId, "processing");
@@ -695,10 +715,12 @@ async function triggerAnalysis(paperId: number) {
           const buffer = await readPdfBuffer(paper.filePath);
           console.log(`PDF downloaded, size: ${buffer.length}, parsing...`);
           
-          // pdf-parse v2 API
+          // Lazy initialization isolates native PDF dependencies from auth/health routes.
+          await import("@napi-rs/canvas");
+          await import("pdf-parse/worker");
+          const { PDFParse } = await import("pdf-parse");
           const parser = new PDFParse({ data: buffer });
-          const result = await parser.getText();
-          await parser.destroy();
+          const result = await parser.getText().finally(() => parser.destroy());
           
           // Limit text length to avoid context limits
           textToAnalyze = result.text.slice(0, 50000); 
@@ -709,15 +731,15 @@ async function triggerAnalysis(paperId: number) {
         }
       } catch (err) {
         console.error("Error processing PDF:", err);
-        textToAnalyze = paper.abstract || "Error reading document.";
+        throw new Error("Unable to read PDF");
       }
 
       if (!textToAnalyze || textToAnalyze.length < 50) {
-        textToAnalyze = "No sufficient text available for analysis.";
+        throw new Error("No sufficient text available for analysis");
       }
 
-      console.log("Sending to OpenAI for analysis and metadata extraction...");
-      const completion = await openai.chat.completions.create({
+      console.log("Sending to AI for analysis and metadata extraction...");
+      const completion = await complete({
         model: "gpt-5.1",
         messages: [
           { 
@@ -753,11 +775,12 @@ ${textToAnalyze}`
           }
         ],
         response_format: { type: "json_object" },
-      });
+      }, permit);
 
       const result = JSON.parse(completion.choices[0].message.content || "{}");
       console.log("Analysis complete:", result.analysis?.verdict);
 
+      if (!result.analysis?.plainEnglish || !result.analysis?.technicalNovelty || !result.analysis?.businessImpact) throw new Error("Incomplete analysis response");
       // Update paper metadata
       if (result.metadata) {
         const metadata = result.metadata;
@@ -789,7 +812,7 @@ ${textToAnalyze}`
       console.log(`[Promotion] Starting promotion for paper ID ${paperId}, company: ${extractedCompany}, category: ${extractedCategory}...`);
       const paperForPromotion = await storage.getPaper(paperId);
       console.log(`[Promotion] Retrieved paper: ${paperForPromotion?.title || 'NOT FOUND'}`);
-      if (paperForPromotion && summary) {
+      if (paperForPromotion && summary && process.env.VERCEL !== "1" && process.env.AUTH_PROVIDER !== "clerk") {
         console.log(`[Promotion] Calling promotePaperToFeed with title: ${paperForPromotion.title}`);
         const promotionResult = await promotePaperToFeed(paperForPromotion, summary, extractedCompany, extractedCategory);
         if (promotionResult.success && promotionResult.slug) {

@@ -10,7 +10,8 @@ export function registerAuthRoutes(app: Express): void {
       const userId = req.user.claims.sub;
       const user = await authStorage.getUser(userId);
       if (!user) return res.status(404).json({ message: "User not found" });
-      const { auth0Sub: _auth0Sub, ...publicUser } = user;
+      const { auth0Sub: _auth0Sub, clerkUserId: _clerkUserId, ...publicUser } = user;
+      res.set("Cache-Control", "private, no-store");
       res.json(publicUser);
     } catch (error) {
       console.error("Error fetching user:", error);
