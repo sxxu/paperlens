@@ -12,7 +12,6 @@ import { ObjectStorageService } from "./replit_integrations/object_storage";
 import OpenAI from "openai";
 import { seedNewsIfEmpty, getLastFullRefresh, promotePaperToFeed, refreshFeed, refreshCitations, updateLastRefreshed, dedupeNewsItems } from "./auto-seed";
 import { initScheduler } from "./scheduler";
-import { PDFParse } from "pdf-parse";
 import { getCitationsForPapers } from "./semantic-scholar";
 import { getPrivateBlobStream, getUserStoragePrefix } from "./replit_integrations/object_storage/vercelBlob";
 
@@ -695,10 +694,12 @@ async function triggerAnalysis(paperId: number) {
           const buffer = await readPdfBuffer(paper.filePath);
           console.log(`PDF downloaded, size: ${buffer.length}, parsing...`);
           
-          // pdf-parse v2 API
+          // Lazy initialization isolates native PDF dependencies from auth/health routes.
+          await import("@napi-rs/canvas");
+          await import("pdf-parse/worker");
+          const { PDFParse } = await import("pdf-parse");
           const parser = new PDFParse({ data: buffer });
-          const result = await parser.getText();
-          await parser.destroy();
+          const result = await parser.getText().finally(() => parser.destroy());
           
           // Limit text length to avoid context limits
           textToAnalyze = result.text.slice(0, 50000); 
