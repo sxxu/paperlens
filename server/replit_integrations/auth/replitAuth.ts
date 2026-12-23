@@ -78,7 +78,7 @@ export async function setupAuth(app: Express) {
       origins.add(new URL(origin).origin);
     }
     // Keep the Blob completion webhook and public cron outside Clerk middleware.
-    const middleware = clerkMiddleware({ authorizedParties: [...origins] });
+    const middleware = clerkMiddleware({ authorizedParties: Array.from(origins) });
     app.use((req, res, next) => {
       if (req.path === "/api/cron/refresh-feed" ||
           (req.path === "/api/uploads/request-url" && req.body?.type === "blob.upload-completed")) {
