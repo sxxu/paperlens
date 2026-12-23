@@ -1,0 +1,14 @@
+{
+  "functions": {
+    "index.ts": {
+      "maxDuration": 300,
+      "includeFiles": "public/**"
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/refresh-feed",
+      "schedule": "0 14 * * 1"
+    }
+  ]
+}

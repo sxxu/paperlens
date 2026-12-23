@@ -1,0 +1,118 @@
+# Migrating PaperLens from Replit to Vercel & Neon
+
+This repository contains the complete PaperLens web application, the curated paper catalog (including 2026 conference papers from RecSys, KDD, CIKM, SIGIR, The Web Conference, ICML, and NeurIPS), and scripts to transfer your existing database records and uploaded PDFs safely without putting any private data or secrets into GitHub.
+
+> **Keep your Replit project running until you finish verifying the Vercel deployment.** The migration scripts only read from Replit and never delete or modify source data.
+
+---
+
+## 1. Set Up Services on Vercel
+
+### A. Database (Neon PostgreSQL)
+1. In your Vercel project, go to **Storage** and confirm your **Neon** PostgreSQL database is connected.
+2. Verify that `DATABASE_URL` is present in **Settings -> Environment Variables**.
+
+### B. Private PDF Storage (Vercel Blob)
+1. In your Vercel project, go to **Storage -> Create Database -> Blob**.
+2. Choose **Private** access (required because PaperLens stores user-uploaded PDFs behind authenticated per-user routes).
+3. Attach it to your project so Vercel injects `BLOB_READ_WRITE_TOKEN` (and `BLOB_STORE_ID`).
+
+### C. Sign-In (Auth0)
+Replit OIDC sessions cannot be transferred off Replit. PaperLens uses Auth0 on Vercel and automatically links returning users to their existing `users` row (and all of their papers, summaries, tags, and conversations) the first time they sign in with the same **verified email address**.
+
+1. Create a **Regular Web Application** in Auth0.
+2. In Auth0 Application Settings, configure:
+   - **Allowed Callback URLs**: `https://<your-vercel-domain>/api/callback`
+   - **Allowed Logout URLs**: `https://<your-vercel-domain>`
+   - **Allowed Web Origins**: `https://<your-vercel-domain>`
+3. Copy your Domain (`https://<tenant>.us.auth0.com`), Client ID, and Client Secret.
+
+### D. Environment Variables on Vercel
+Add the following variables in **Vercel -> Project Settings -> Environment Variables** (see `.env.example` for reference):
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | Your Neon PostgreSQL connection string |
+| `AUTH_PROVIDER` | `auth0` |
+| `AUTH0_ISSUER_BASE_URL` | `https://<your-tenant>.us.auth0.com` |
+| `AUTH0_BASE_URL` | `https://<your-vercel-domain>` |
+| `AUTH0_CLIENT_ID` | From Auth0 |
+| `AUTH0_CLIENT_SECRET` | From Auth0 |
+| `AUTH0_SECRET` | Random 32+ char string (`openssl rand -hex 32`) |
+| `STORAGE_PROVIDER` | `vercel_blob` |
+| `VITE_STORAGE_PROVIDER` | `vercel_blob` |
+| `BLOB_READ_WRITE_TOKEN` | Auto-set when you attach a private Vercel Blob store |
+| `OPENAI_API_KEY` | Your OpenAI API key |
+| `ADMIN_EMAILS` | Comma-separated admin emails (for `/api/admin/*` routes) |
+| `CRON_SECRET` | Random 32+ char string (protects `/api/cron/refresh-feed`) |
+
+Redeploy the Vercel project after saving environment variables so the Vite client picks up `VITE_STORAGE_PROVIDER=vercel_blob`.
+
+---
+
+## 2. Push the Database Schema to Neon
+
+From your local machine (or any shell with Node 22+ and the Neon `DATABASE_URL`):
+
+```bash
+npm install
+DATABASE_URL="<your-neon-database-url>" npm run db:push
+```
+
+---
+
+## 3. Migrate Your Existing Accounts, Papers, Chats & Uploaded PDFs
+
+### Step 1: Export from Replit (run inside your Replit Shell)
+In the Replit Shell (where Replit's `DATABASE_URL` and Object Storage sidecar are already available):
+
+```bash
+npm run migrate:export
+```
+
+This writes a local `migration-bundle/` folder (gitignored) containing:
+- `migration-bundle/data.json` — `users`, `papers`, `summaries`, `tags`, `news_items`, `feed_metadata`, `conversations`, and `messages`
+- `migration-bundle/files/` — every uploaded PDF downloaded from Replit Object Storage
+
+> **Security note:** `migration-bundle/` contains private user data. It is in `.gitignore` — never commit it to GitHub. Transfer it privately (for example, download it from Replit to your computer, then delete it after verification).
+
+### Step 2: Import into Neon & Vercel Blob
+From the machine holding `migration-bundle/`, run:
+
+```bash
+DATABASE_URL="<your-neon-database-url>" \
+BLOB_READ_WRITE_TOKEN="<your-vercel-blob-rw-token>" \
+npm run migrate:import
+```
+
+What `migrate:import` does:
+1. Uploads each exported PDF into your private Vercel Blob store under `paperlens/<sha256(userId)>/...`.
+2. Inserts all users with their original `users.id` so every paper, summary, tag, and conversation stays attached to the right account.
+3. Rewrites imported `papers.file_path` and `papers.file_url` to the new private Vercel Blob paths.
+4. Imports all curated feed items (including existing AI analyses and citation counts) and resets PostgreSQL ID sequences.
+
+### Step 3: Sync Any Newly Added Curated Papers
+Run the feed sync script against Neon to add any new curated papers from `server/curated-papers.ts` without duplicating imported rows:
+
+```bash
+DATABASE_URL="<your-neon-database-url>" npm run feed:sync
+```
+
+*(If you are starting fresh without importing existing Replit data, you can skip Steps 1–2 and just run `db:push` followed by `feed:sync`.)*
+
+---
+
+## 4. Verify Before Cutover
+
+1. Open your Vercel deployment URL and confirm the landing page renders.
+2. Sign in via Auth0 using the same verified email address as your Replit account:
+   - Confirm `/api/auth/user` returns your profile.
+   - Confirm your previously uploaded papers and their AI summaries appear in your library.
+   - Open an imported PDF and confirm it loads through `/objects/...`.
+3. Upload a new test PDF and verify that Vercel Blob upload + OpenAI analysis + feed promotion complete cleanly.
+4. Check the News Feed (`/news`) and confirm the 2026 conference papers are visible.
+5. Test the protected cron route:
+   ```bash
+   curl -H "Authorization: Bearer <your-CRON_SECRET>" https://<your-vercel-domain>/api/cron/refresh-feed
+   ```
+6. Only after everything checks out on Vercel should you delete the temporary `migration-bundle/` directory and retire the Replit deployment.

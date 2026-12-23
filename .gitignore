@@ -1,0 +1,11 @@
+node_modules
+dist
+public
+.vercel
+migration-bundle
+.env
+.env.local
+.DS_Store
+server/public
+vite.config.ts.*
+*.tar.gz
