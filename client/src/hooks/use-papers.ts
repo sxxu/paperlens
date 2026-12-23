@@ -73,6 +73,7 @@ export function useCreatePaper() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/papers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/usage"] });
     },
   });
 }
@@ -95,6 +96,7 @@ export function useAnalyzePaper() {
     onSuccess: (_, id) => {
       queryClient.invalidateQueries({ queryKey: ["/api/papers", id] });
       queryClient.invalidateQueries({ queryKey: ["/api/papers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/usage"] });
     },
   });
 }
@@ -115,6 +117,7 @@ export function useDeletePaper() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/papers"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/usage"] });
     },
   });
 }

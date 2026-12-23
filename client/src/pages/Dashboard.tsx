@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { UsageAllowance } from "@/components/UsageAllowance";
 import { usePapers } from "@/hooks/use-papers";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Link } from "wouter";
@@ -67,6 +68,7 @@ export default function Dashboard() {
         </Link>
       </div>
 
+      <UsageAllowance />
       {/* Search & Stats */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="md:col-span-2 relative group">

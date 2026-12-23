@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { UsageAllowance } from "@/components/UsageAllowance";
+import { useUsage } from "@/hooks/use-usage";
 import { ObjectUploader } from "@/components/ObjectUploader";
 import { VercelBlobUploader } from "@/components/VercelBlobUploader";
 import { useCreatePaper } from "@/hooks/use-papers";
@@ -15,6 +17,8 @@ export default function Upload() {
   const { mutate: createPaper, isPending } = useCreatePaper();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const {data: usage} = useUsage();
+  const blocked = !!usage && !usage.unlimited && (usage.assessmentsRemaining === 0 || !usage.budgetAvailable);
 
   const handleUploadComplete = (result: any) => {
     if (result.successful && result.successful.length > 0) {
@@ -67,12 +71,13 @@ export default function Upload() {
         </p>
       </div>
 
+      <UsageAllowance />
       <div className="bg-card border border-border rounded-2xl p-8 shadow-sm">
         {/* File Upload */}
         <div className="mb-8">
           <label className="block text-sm font-medium text-foreground mb-3">Upload PDF Document</label>
           
-          {!fileUrl ? (
+          {blocked ? <p className="text-sm text-destructive">Your free assessment allowance is unavailable until the next monthly reset.</p> : !fileUrl ? (
             import.meta.env.VITE_STORAGE_PROVIDER === "vercel_blob" ? (
               <VercelBlobUploader
                 maxFileSize={20 * 1024 * 1024}
@@ -181,7 +186,7 @@ export default function Upload() {
 
             <button
               type="submit"
-              disabled={!fileUrl || isPending}
+              disabled={!fileUrl || isPending || blocked}
               className="w-full px-6 py-3 rounded-xl font-semibold bg-primary text-primary-foreground shadow-lg shadow-primary/25 hover:shadow-xl hover:shadow-primary/30 hover:-translate-y-0.5 active:translate-y-0 active:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none transition-all duration-200 ease-out flex items-center justify-center gap-2"
             >
               {isPending ? (
