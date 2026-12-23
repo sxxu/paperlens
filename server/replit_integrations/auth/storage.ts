@@ -1,6 +1,6 @@
 import { users, type User, type UpsertUser } from "@shared/models/auth";
 import { db } from "../../db";
-import { and, eq, ilike, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 
 // Interface for auth storage operations
@@ -50,7 +50,7 @@ class AuthStorage implements IAuthStorage {
     const [existingUser] = await db
       .select()
       .from(users)
-      .where(ilike(users.email, email))
+      .where(sql`lower(${users.email}) = ${email.toLowerCase()}`)
       .limit(1);
 
     const firstName = typeof profile.given_name === "string" ? profile.given_name : null;
