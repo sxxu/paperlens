@@ -1,6 +1,6 @@
 {
   "installCommand": "npm install --no-audit --no-fund",
-  "buildCommand": "npm run test:auth && npm run check && npx vite build && npx esbuild index.ts --bundle --platform=node --format=esm --packages=external --outfile=vercel-server/handler.mjs",
+  "buildCommand": "npm run test:auth && npm run check && npx vite build && npx esbuild index.ts --bundle --platform=node --format=esm --packages=external --define:process.env.NODE_ENV='\"production\"' --minify-syntax --outfile=vercel-server/handler.mjs",
   "crons": [
     {
       "path": "/api/cron/refresh-feed",
