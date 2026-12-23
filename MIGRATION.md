@@ -40,7 +40,7 @@ Add the following variables in **Vercel -> Project Settings -> Environment Varia
 | `ADMIN_EMAILS` | Comma-separated admin emails (for `/api/admin/*` routes) |
 | `CRON_SECRET` | Random 32+ char string (protects `/api/cron/refresh-feed`) |
 
-Redeploy the Vercel project after saving environment variables so the Vite client picks up `VITE_STORAGE_PROVIDER=vercel_blob`.
+The Vercel build uses an explicit `api/index.ts` Express function and Vite `public` static output. It runs auth unit tests and TypeScript checking before bundling. Redeploy the Vercel project after saving environment variables so the Vite client picks up `VITE_STORAGE_PROVIDER=vercel_blob`.
 
 ---
 

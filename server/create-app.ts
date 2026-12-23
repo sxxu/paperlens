@@ -48,7 +48,10 @@ export async function configureApp(
     res.status(status).json({ message: status >= 500 ? "Internal Server Error" : err.message });
   });
 
-  if (process.env.NODE_ENV === "production" || options.serverless) {
+  if (options.serverless) {
+    // Vercel serves the Vite public directory via its static CDN.
+    app.use((_req, res) => res.status(404).json({ message: "Not found" }));
+  } else if (process.env.NODE_ENV === "production") {
     serveStatic(app);
   } else {
     const { setupVite } = await import("./vite");
