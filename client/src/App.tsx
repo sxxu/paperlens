@@ -17,7 +17,7 @@ import NotFound from "@/pages/not-found";
 
 // Wrapper for protected routes
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, error, logout } = useAuth();
 
   if (isLoading) {
     return (
@@ -25,6 +25,10 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
         <Loader2 className="w-8 h-8 text-primary animate-spin" />
       </div>
     );
+  }
+
+  if (error) {
+    return <main className="p-8 text-center"><p>Unable to access your PaperLens account. Verify your email or contact support.</p><button onClick={() => logout()} className="underline mt-4">Sign out</button></main>;
   }
 
   if (!user) {

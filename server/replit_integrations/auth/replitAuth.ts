@@ -8,6 +8,10 @@ import { auth as auth0Middleware } from "express-openid-connect";
 import memoize from "memoizee";
 import connectPg from "connect-pg-simple";
 import { authStorage } from "./storage";
+import { clerkMiddleware, getAuth, clerkClient } from "@clerk/express";
+import { verifiedIdentity } from "./clerk-link";
+
+const useClerk = () => process.env.AUTH_PROVIDER === "clerk" || process.env.VERCEL === "1";
 
 const getOidcConfig = memoize(
   async () => {
@@ -62,6 +66,28 @@ async function upsertUser(claims: any) {
 }
 
 export async function setupAuth(app: Express) {
+  if (useClerk()) {
+    const required = ["CLERK_PUBLISHABLE_KEY", "CLERK_SECRET_KEY"];
+    const missing = required.filter(name => !process.env[name]);
+    if (missing.length) throw new Error("Missing Clerk configuration: " + missing.join(", "));
+    const origins = new Set(["https://paperlens-insights.vercel.app"]);
+    for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL, process.env.VERCEL_PROJECT_PRODUCTION_URL]) {
+      if (host) origins.add("https://" + host);
+    }
+    for (const origin of (process.env.CLERK_ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean)) {
+      origins.add(new URL(origin).origin);
+    }
+    // Keep the Blob completion webhook and public cron outside Clerk middleware.
+    const middleware = clerkMiddleware({ authorizedParties: [...origins] });
+    app.use((req, res, next) => {
+      if (req.path === "/api/cron/refresh-feed" ||
+          (req.path === "/api/uploads/request-url" && req.body?.type === "blob.upload-completed")) {
+        return next();
+      }
+      return middleware(req, res, next);
+    });
+    return;
+  }
   if (process.env.AUTH_PROVIDER === "auth0") {
     const required = [
       "AUTH0_ISSUER_BASE_URL",
@@ -169,6 +195,23 @@ export async function setupAuth(app: Express) {
 }
 
 export const isAuthenticated: RequestHandler = async (req, res, next) => {
+  if (useClerk()) {
+    const session = getAuth(req);
+    if (!session.userId || !session.sessionId) {
+      return res.status(401).json({ message: "Unauthorized" });
+    }
+    try {
+      const profile = await clerkClient.users.getUser(session.userId);
+      const { email } = verifiedIdentity(profile);
+      const user = await authStorage.resolveClerkUser(profile);
+      // The app's immutable database ID, not the Clerk subject, owns all data.
+      (req as any).user = { claims: { sub: user.id, email } };
+      return next();
+    } catch {
+      // Never log identity claims, tokens, or private profile information.
+      return res.status(403).json({ message: "Unable to link account. Verify your primary email or contact support." });
+    }
+  }
   if (process.env.AUTH_PROVIDER === "auth0") {
     const oidc = (req as any).oidc;
     if (!oidc?.isAuthenticated?.() || !oidc.user?.sub) {

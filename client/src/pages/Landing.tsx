@@ -3,7 +3,7 @@ import { Redirect } from "wouter";
 import { BookOpen, ArrowRight, ShieldCheck, Sparkles, BarChart3 } from "lucide-react";
 
 export default function Landing() {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, login, signup } = useAuth();
 
   if (isLoading) {
     return null; // Or a loading spinner
@@ -13,9 +13,7 @@ export default function Landing() {
     return <Redirect to="/" />;
   }
 
-  const handleLogin = () => {
-    window.location.href = "/api/login";
-  };
+  const handleLogin = login;
 
   return (
     <div className="min-h-screen bg-background flex flex-col">
@@ -53,7 +51,7 @@ export default function Landing() {
           
           <div className="pt-4">
             <button
-              onClick={handleLogin}
+              onClick={signup}
               className="px-8 py-4 rounded-full bg-primary text-primary-foreground text-lg font-bold shadow-xl shadow-primary/25 hover:shadow-2xl hover:shadow-primary/30 hover:-translate-y-1 transition-all duration-300 flex items-center gap-2 mx-auto"
             >
               Get Started
