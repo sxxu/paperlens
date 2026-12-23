@@ -1,12 +1,9 @@
 import type { Express, Request, Response } from "express";
-import OpenAI from "openai";
+import { streamText } from "../../claude";
+import { reserveUsage, UsageError } from "../../usage";
 import { isAuthenticated } from "../auth/replitAuth";
 import { chatStorage } from "./storage";
 
-const openai = new OpenAI({
-  apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY,
-  baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || process.env.OPENAI_BASE_URL,
-});
 
 export function registerChatRoutes(app: Express): void {
   // Get all conversations for the signed-in user
@@ -75,12 +72,14 @@ export function registerChatRoutes(app: Express): void {
       }
       const { content } = req.body;
 
+      if (typeof content !== "string" || !content.trim() || content.length > 16000) return res.status(400).json({error:"Enter a message of up to 16,000 characters."});
+      const permit = await reserveUsage((req.user as any).claims, "chat");
       // Save user message
       await chatStorage.createMessage(conversationId, "user", content);
 
       // Get conversation history for context
       const messages = await chatStorage.getMessagesByConversation(conversationId);
-      const chatMessages = messages.map((m) => ({
+      const chatMessages = messages.slice(-24).map((m) => ({
         role: m.role as "user" | "assistant",
         content: m.content,
       }));
@@ -91,17 +90,11 @@ export function registerChatRoutes(app: Express): void {
       res.setHeader("Connection", "keep-alive");
 
       // Stream response from OpenAI
-      const stream = await openai.chat.completions.create({
-        model: "gpt-5.1",
-        messages: chatMessages,
-        stream: true,
-        max_completion_tokens: 2048,
-      });
+      const stream = streamText({ messages: chatMessages, max_completion_tokens: 2048 }, permit);
 
       let fullResponse = "";
 
-      for await (const chunk of stream) {
-        const content = chunk.choices[0]?.delta?.content || "";
+      for await (const content of stream) {
         if (content) {
           fullResponse += content;
           res.write(`data: ${JSON.stringify({ content })}\n\n`);
@@ -114,6 +107,7 @@ export function registerChatRoutes(app: Express): void {
       res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
       res.end();
     } catch (error) {
+      if (error instanceof UsageError && !res.headersSent) return res.status(429).json({ error: error.message, message: error.message });
       console.error("Error sending message:", error);
       // Check if headers already sent (SSE streaming started)
       if (res.headersSent) {

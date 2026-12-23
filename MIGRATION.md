@@ -15,7 +15,7 @@ This repository contains the complete PaperLens web application, the curated pap
 ### B. Private PDF Storage (Vercel Blob)
 1. In your Vercel project, go to **Storage -> Create Database -> Blob**.
 2. Choose **Private** access (required because PaperLens stores user-uploaded PDFs behind authenticated per-user routes).
-3. Attach it to your project so Vercel injects `BLOB_READ_WRITE_TOKEN` (and `BLOB_STORE_ID`).
+3. Attach it to your project so Vercel injects `BLOB_STORE_ID`. Enable **Add a read-write token env var** in the store connection for the existing browser upload handler and external migration script.
 
 ### C. Sign-In (Clerk)
 Use the existing PaperLens application `app_3Nsv82r4KPRRmAesucJ0B3EJ1yR` in the Clerk Dashboard. No new Auth0 or Clerk application is needed. Enable verified email sign-in. Keep development keys for Preview and configure Clerk's production instance with an owned domain when publicly launching (Clerk production does not support `*.vercel.app`; use this URL only for development/testing); do not mix instances or share keys with another app. Use `https://paperlens-insights.vercel.app` for the Vercel deployment. Temporary Preview origins are restricted to Vercel's deployment/branch URLs.
@@ -36,7 +36,7 @@ Add the following variables in **Vercel -> Project Settings -> Environment Varia
 | `STORAGE_PROVIDER` | `vercel_blob` |
 | `VITE_STORAGE_PROVIDER` | `vercel_blob` |
 | `BLOB_READ_WRITE_TOKEN` | Auto-set when you attach a private Vercel Blob store |
-| `OPENAI_API_KEY` | Your OpenAI API key |
+| `ANTHROPIC_API_KEY` | Your Anthropic Claude Sonnet 5.6 API key |
 | `ADMIN_EMAILS` | Comma-separated admin emails (for `/api/admin/*` routes) |
 | `CRON_SECRET` | Random 32+ char string (protects `/api/cron/refresh-feed`) |
 
@@ -104,10 +104,13 @@ DATABASE_URL="<your-neon-database-url>" npm run feed:sync
    - Confirm `/api/auth/user` returns your profile.
    - Confirm your previously uploaded papers and their AI summaries appear in your library.
    - Open an imported PDF and confirm it loads through `/objects/...`.
-3. Upload a new test PDF and verify that Vercel Blob upload + OpenAI analysis + feed promotion complete cleanly.
+3. Upload a new test PDF and verify that Vercel Blob upload + Anthropic Claude Sonnet 5.6 analysis + feed promotion complete cleanly.
 4. Check the News Feed (`/news`) and confirm the 2026 conference papers are visible.
 5. Test the protected cron route:
    ```bash
    curl -H "Authorization: Bearer <your-CRON_SECRET>" https://<your-vercel-domain>/api/cron/refresh-feed
    ```
 6. Only after everything checks out on Vercel should you delete the temporary `migration-bundle/` directory and retire the Replit deployment.
+
+## 5. AI entitlements and privacy
+All Vercel analyses and chat use `claude-sonnet-5-6`. Verified Clerk owner stevenxu1994@gmail.com bypasses application quotas. Free users get 4 assessment attempts (uploads, retries or new curated assessments combined) and 20 chat requests per UTC calendar month. Cached completed assessments are returned without charging again; private uploads on Vercel are not automatically published to the public feed. The global free-user budget is $10/month; each request reserves $0.30 atomically before inference, settles documented token usage on success, and retains the reserve if billing is uncertain. Failed attempts consume quota conservatively. Existing data remains readable. Set Anthropic workspace spending limits separately. Apply the additive ai_usage table on an isolated Preview branch before testing. Never auto-run schema changes against an unverified database.

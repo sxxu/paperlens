@@ -1,6 +1,7 @@
 import type { Express } from "express";
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { storage } from "../../storage";
+import { requireUploadQuota, UsageError } from "../../usage";
 import { isAuthenticated } from "../auth/replitAuth";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { getPrivateBlobStream, getUserStoragePrefix } from "./vercelBlob";
@@ -32,6 +33,7 @@ export function registerObjectStorageRoutes(app: Express): void {
               const userId = (req.user as any)?.claims?.sub as string | undefined;
               if (!userId) throw new Error("Authentication required.");
 
+              await requireUploadQuota((req.user as any).claims);
               const prefix = getUserStoragePrefix(userId);
               if (!pathname.startsWith(prefix) || pathname.split("/").includes("..")) {
                 throw new Error("Upload path is not owned by the signed-in user.");
@@ -58,6 +60,7 @@ export function registerObjectStorageRoutes(app: Express): void {
           });
           res.status(200).json(result);
         } catch (error) {
+          if (error instanceof UsageError) return res.status(429).json({error:error.message});
           console.error("Vercel Blob upload authorization failed:", error);
           res.status(400).json({ error: "Could not authorize this PDF upload." });
         }

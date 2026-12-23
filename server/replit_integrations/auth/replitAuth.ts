@@ -168,7 +168,7 @@ export const isAuthenticated: RequestHandler = async (req, res, next) => {
       const { email } = verifiedIdentity(profile);
       const user = await authStorage.resolveClerkUser(profile);
       // The app's immutable database ID, not the Clerk subject, owns all data.
-      (req as any).user = { claims: { sub: user.id, email } };
+      (req as any).user = { claims: { sub: user.id, email, verifiedClerk: true } };
       return next();
     } catch {
       // Never log identity claims, tokens, or private profile information.
